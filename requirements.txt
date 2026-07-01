@@ -1,0 +1,17 @@
+torch
+torchvision
+torchaudio
+numpy
+pandas
+scikit-learn
+opencv-python
+mediapipe
+huggingface_hub
+datasets
+kaggle
+pyarrow
+tqdm
+matplotlib
+onnx
+onnxruntime
+safetensors

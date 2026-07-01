@@ -1,0 +1,10 @@
+venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+data/
+outputs/
+.env
+.DS_Store
+Datasets/
+demo_outputs/
