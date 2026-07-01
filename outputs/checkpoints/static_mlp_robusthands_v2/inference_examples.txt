@@ -1,0 +1,5 @@
+Inference Examples:
+- Static Image (JPG/PNG): python scripts/predict.py --mode static-image --source path/to/image.jpg
+- Camera Burst: python scripts/predict.py --mode static-burst
+- NPY Tensors: python scripts/predict.py --mode static-npy --source path/to/tensor.npy
+- Motion Video: python scripts/predict.py --mode motion-video --source path/to/video.mp4

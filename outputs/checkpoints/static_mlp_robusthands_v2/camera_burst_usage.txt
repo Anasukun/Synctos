@@ -1,0 +1,4 @@
+Camera Burst Usage Notes:
+The static_mlp_robusthands_v2 model was designed to handle high-variance static captures.
+Use predict_static_from_camera_burst.py to capture multiple frames (e.g., 5 frames) and run the RobustHandDetector.
+This allows the model to pick the best candidate frame based on wrist visibility, box size, and confidence score.

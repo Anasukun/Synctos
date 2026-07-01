@@ -1,0 +1,30 @@
+{
+    "pipeline_name": "static_mlp_robusthands_v2_groupaware",
+    "status": "FROZEN",
+    "paths": {
+        "model_checkpoint": "outputs/checkpoints/static_mlp_robusthands_v2/static_mlp_best.pth",
+        "class_mapping": "outputs/checkpoints/static_mlp_robusthands_v2/static_class_map.json",
+        "feature_config": "outputs/checkpoints/static_mlp_robusthands_v2/robust_static_feature_config.json",
+        "label_groups": "configs/static_label_groups.json"
+    },
+    "inference_config": {
+        "confidence_threshold": 0.70,
+        "margin_threshold": 0.15,
+        "preprocessing": {
+            "target_frames": 1,
+            "feature_size": 200,
+            "flattened": True
+        },
+        "robust_detector": {
+            "max_attempts_burst": 1,
+            "max_attempts_image": 6,
+            "variants_used": ["original", "padded", "resized", "contrast", "sharpened", "cropped"]
+        },
+        "group_aware_filter": True
+    },
+    "usage": {
+        "image": "python scripts/predict.py --mode static-image --source <path> --static-type <type>",
+        "burst": "python scripts/predict.py --mode static-burst --static-type <type>",
+        "valid_types": ["all", "alphabet", "number", "word_action"]
+    }
+}

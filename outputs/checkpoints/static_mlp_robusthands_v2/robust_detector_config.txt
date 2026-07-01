@@ -1,0 +1,5 @@
+RobustHandDetector Config:
+- Tries 7 variants: Original, Padded (30%), Center Cropped, Resized, Flipped, Contrast, Sharpened.
+- Short-circuits if Original pass finds a hand with score > 0.
+- Scores candidates based on Box Area, Wrist Visibility, and Edge clipping.
+- Re-aligns Padded and Flipped coordinates back to Original image space before MLP inference.

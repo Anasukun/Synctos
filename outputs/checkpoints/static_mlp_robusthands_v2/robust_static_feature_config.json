@@ -1,0 +1,7 @@
+{
+    "preprocessing_version": "v3_robust_hands",
+    "input_channels": 4,
+    "landmark_node_convention": "50_nodes_pose33_lh21_rh21",
+    "detector": "RobustHandDetector",
+    "geometric_features": "Wrist-relative normalized distance (Channel 4)"
+}

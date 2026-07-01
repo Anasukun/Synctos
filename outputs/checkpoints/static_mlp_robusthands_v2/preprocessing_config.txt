@@ -1,0 +1,6 @@
+Preprocessing Config:
+1. Extract landmarks using mp.solutions.hands (static_image_mode=True for images)
+2. Handle Handedness: If Left Hand only, mirror X and move to Right Hand.
+3. Center and Normalize: Shift to geometric mean, scale by max distance from center.
+4. Compute Geometric Features: Append wrist-relative normalized distances.
+5. Input dimension: 50 nodes * 4 channels = 200 flat tensor.
