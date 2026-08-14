@@ -3,15 +3,19 @@ import mediapipe as mp
 import numpy as np
 import os
 import json
+import sys
 from tqdm import tqdm
 from multiprocessing import Pool, cpu_count
+
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from scripts.landmark_paths import DEFAULT_LANDMARKS_OUT, resolve_landmark_path
 
 mp_holistic = mp.solutions.holistic if hasattr(mp, 'solutions') else None
 if mp_holistic is None:
     from mediapipe.python.solutions import holistic as mp_holistic
 
 INDEX_FILE = "data/processed/indexes/dataset_index.json"
-LANDMARKS_OUT = "data/processed/landmarks"
+LANDMARKS_OUT = DEFAULT_LANDMARKS_OUT
 
 def extract_landmarks_from_results(results):
     # 21 RH, 21 LH, 8 Pose
@@ -58,8 +62,9 @@ def process_video(filepath):
 
 def process_single_item(item):
     try:
-        if item["type"] == "dynamic" and item["filepath"].endswith(("mp4", "mov", "avi")):
-            outpath = os.path.join(LANDMARKS_OUT, os.path.basename(item["filepath"]) + ".npy")
+        if item["type"] == "dynamic" and item["filepath"].lower().endswith((".mp4", ".mov", ".avi")):
+            allow_legacy = item.get("signer_id_source") != "collection_directory_pending_review"
+            outpath = resolve_landmark_path(item, LANDMARKS_OUT, allow_legacy=allow_legacy)
             if os.path.exists(outpath):
                 item["landmark_path"] = outpath
                 return item
@@ -69,8 +74,9 @@ def process_single_item(item):
             item["landmark_path"] = outpath
             return item
             
-        elif item["type"] == "static" and item["filepath"].endswith(("jpg", "png")):
-            outpath = os.path.join(LANDMARKS_OUT, os.path.basename(item["filepath"]) + ".npy")
+        elif item["type"] == "static" and item["filepath"].lower().endswith((".jpg", ".jpeg", ".png")):
+            allow_legacy = item.get("signer_id_source") != "collection_directory_pending_review"
+            outpath = resolve_landmark_path(item, LANDMARKS_OUT, allow_legacy=allow_legacy)
             if os.path.exists(outpath):
                 item["landmark_path"] = outpath
                 return item

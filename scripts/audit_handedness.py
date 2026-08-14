@@ -3,8 +3,9 @@ import glob
 import json
 import numpy as np
 
-LANDMARKS_DIR = r"C:\Users\anasa\OneDrive\Desktop\synctos\data\static_landmarks"
-REPORT_PATH = r"C:\Users\anasa\OneDrive\Desktop\synctos\outputs\reports\static_handedness_audit.md"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LANDMARKS_DIR = os.path.join(ROOT, "data", "static_landmarks")
+REPORT_PATH = os.path.join(ROOT, "outputs", "reports", "static_handedness_audit.md")
 
 def main():
     json_files = glob.glob(os.path.join(LANDMARKS_DIR, "*.json"))

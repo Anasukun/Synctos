@@ -1,30 +1,34 @@
 import os
 import json
+import sys
 import numpy as np
 import torch
 from torch.utils.data import TensorDataset, DataLoader
 from sklearn.metrics import classification_report, confusion_matrix, accuracy_score, f1_score
-from train_static_mlp import StaticMLP
-from train_static_temporal_classifier import StaticTemporalClassifier
-import sys
-sys.path.append(r"C:\Users\anasa\OneDrive\Desktop\synctos")
+
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from scripts.train_static_mlp import StaticMLP
+from scripts.train_static_temporal_classifier import StaticTemporalClassifier
 try:
     from stgcn_models.stgcn import LightweightStaticSTGCN
 except ImportError:
     LightweightStaticSTGCN = None
 
-PROCESSED_DIR = r"C:\Users\anasa\OneDrive\Desktop\synctos\data\processed"
-OUTPUTS_DIR = r"C:\Users\anasa\OneDrive\Desktop\synctos\outputs"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PROCESSED_DIR = os.path.join(ROOT, "data", "processed")
+OUTPUTS_DIR = os.path.join(ROOT, "outputs")
 CKPT_DIR = os.path.join(OUTPUTS_DIR, "checkpoints")
 REPORTS_DIR = os.path.join(OUTPUTS_DIR, "reports")
+METRICS_PATH = os.path.join(REPORTS_DIR, "static_evaluation_metrics.json")
 
 def top_k_accuracy(outputs, labels, k=3):
-    _, top_k = outputs.topk(k, dim=1)
-    correct = 0
-    for i in range(len(labels)):
-        if labels[i] in top_k[i]:
-            correct += 1
-    return correct / len(labels)
+    if outputs.ndim != 2 or len(labels) != outputs.shape[0]:
+        raise ValueError("outputs and labels must contain the same number of samples")
+    if outputs.shape[0] == 0:
+        return 0.0
+    label_tensor = torch.as_tensor(labels, device=outputs.device).reshape(-1, 1)
+    top_k = outputs.topk(min(k, outputs.shape[1]), dim=1).indices
+    return float((top_k == label_tensor).any(dim=1).float().mean().item())
 
 def evaluate_model(model, data_loader, device, num_classes, model_name):
     model.eval()
@@ -48,6 +52,7 @@ def evaluate_model(model, data_loader, device, num_classes, model_name):
             
     all_outputs = torch.cat(all_outputs, dim=0)
     top1 = accuracy_score(all_labels, all_preds)
+    top2 = top_k_accuracy(all_outputs, all_labels, k=2)
     top3 = top_k_accuracy(all_outputs, all_labels, k=3)
     macro_f1 = f1_score(all_labels, all_preds, average='macro')
     weighted_f1 = f1_score(all_labels, all_preds, average='weighted')
@@ -57,6 +62,7 @@ def evaluate_model(model, data_loader, device, num_classes, model_name):
     
     return {
         'top1': top1,
+        'top2': top2,
         'top3': top3,
         'macro_f1': macro_f1,
         'weighted_f1': weighted_f1,
@@ -70,7 +76,9 @@ def save_report(metrics, class_map, filepath, model_name):
     
     with open(filepath, 'w') as f:
         f.write(f"# Evaluation Report: {model_name}\n\n")
+        f.write("- **Status:** internal diagnostic only; not signer-independent or external validation\n")
         f.write(f"- **Top-1 Accuracy:** {metrics['top1']:.4f}\n")
+        f.write(f"- **Top-2 Accuracy:** {metrics['top2']:.4f}\n")
         f.write(f"- **Top-3 Accuracy:** {metrics['top3']:.4f}\n")
         f.write(f"- **Macro F1:** {metrics['macro_f1']:.4f}\n")
         f.write(f"- **Weighted F1:** {metrics['weighted_f1']:.4f}\n\n")
@@ -129,13 +137,27 @@ def main():
     
     test_dataset = TensorDataset(torch.FloatTensor(X_test), torch.LongTensor(y_test))
     test_loader = DataLoader(test_dataset, batch_size=64, shuffle=False)
+    diagnostics = {
+        "status": "internal_diagnostic_only",
+        "samples": int(len(y_test)),
+        "signer_independent": False,
+        "external_validation": False,
+        "models": {},
+    }
+
+    def record_metrics(name, metrics):
+        diagnostics["models"][name] = {
+            key: float(metrics[key])
+            for key in ("top1", "top2", "top3", "macro_f1", "weighted_f1")
+        }
     
     # Evaluate MLP
     mlp_ckpt = os.path.join(CKPT_DIR, "static_mlp_best.pth")
     if os.path.exists(mlp_ckpt):
         model = StaticMLP(input_dim=input_dim, num_classes=num_classes).to(device)
-        model.load_state_dict(torch.load(mlp_ckpt, map_location=device))
+        model.load_state_dict(torch.load(mlp_ckpt, map_location=device, weights_only=True))
         metrics = evaluate_model(model, test_loader, device, num_classes, "Static MLP")
+        record_metrics("static_mlp", metrics)
         save_report(metrics, class_map, os.path.join(REPORTS_DIR, "static_evaluation_mlp.md"), "Static MLP")
         
     # Evaluate Temporal
@@ -144,8 +166,9 @@ def main():
         X_test_temp = np.tile(X_test, (1, 16, 1, 1))
         loader = DataLoader(TensorDataset(torch.FloatTensor(X_test_temp), torch.LongTensor(y_test)), batch_size=64, shuffle=False)
         model = StaticTemporalClassifier(input_dim=input_dim, num_classes=num_classes).to(device)
-        model.load_state_dict(torch.load(temporal_ckpt, map_location=device))
+        model.load_state_dict(torch.load(temporal_ckpt, map_location=device, weights_only=True))
         metrics = evaluate_model(model, loader, device, num_classes, "Static Temporal Classifier")
+        record_metrics("static_temporal", metrics)
         save_report(metrics, class_map, os.path.join(REPORTS_DIR, "static_evaluation_temporal.md"), "Static Temporal Classifier")
         
     # Evaluate ST-GCN
@@ -156,10 +179,14 @@ def main():
         X_test_st = np.expand_dims(X_test_st, axis=-1)
         loader = DataLoader(TensorDataset(torch.FloatTensor(X_test_st), torch.LongTensor(y_test)), batch_size=32, shuffle=False)
         model = LightweightStaticSTGCN(in_channels=4, num_class=num_classes, graph_args=None).to(device)
-        model.load_state_dict(torch.load(stgcn_ckpt, map_location=device))
+        model.load_state_dict(torch.load(stgcn_ckpt, map_location=device, weights_only=True))
         metrics = evaluate_model(model, loader, device, num_classes, "Static ST-GCN")
+        record_metrics("static_stgcn", metrics)
         save_report(metrics, class_map, os.path.join(REPORTS_DIR, "static_evaluation_stgcn.md"), "Static ST-GCN")
-        
+
+    os.makedirs(REPORTS_DIR, exist_ok=True)
+    with open(METRICS_PATH, "w", encoding="utf-8") as f:
+        json.dump(diagnostics, f, indent=2)
     print("Evaluation complete.")
 
 if __name__ == "__main__":

@@ -11,8 +11,9 @@ mp_holistic = mp.solutions.holistic if hasattr(mp, 'solutions') else None
 if mp_holistic is None:
     from mediapipe.python.solutions import holistic as mp_holistic
 
-LANDMARKS_OUT = r"C:\Users\anasa\OneDrive\Desktop\synctos\data\static_landmarks"
-DATASET_DIR = r"C:\Users\anasa\OneDrive\Desktop\synctos\Datasets"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LANDMARKS_OUT = os.path.join(ROOT, "data", "static_landmarks")
+DATASET_DIR = os.path.join(ROOT, "Datasets")
 
 def extract_landmarks_from_results(results):
     # 21 RH, 21 LH, 8 Pose

@@ -1,77 +1,124 @@
+import argparse
+import hashlib
 import os
-import glob
-from collections import defaultdict
+from collections import Counter, defaultdict
+
+from PIL import Image
+
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_DATASET_DIR = os.path.join(ROOT, "Datasets")
+DEFAULT_REPORT = os.path.join(ROOT, "outputs", "reports", "static_dataset_audit.md")
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
+LANDMARK_EXTENSIONS = {".npy", ".npz"}
+DATASET_GROUP_NAMES = {
+    "Dataset_MSL",
+    "Dataset_MSL_Version 2",
+    "AlphabetsV2",
+    "NumberV2",
+    "SingleWordsV2",
+}
+
+
+def _is_direct_class_folder(path):
+    parent = os.path.basename(os.path.dirname(path))
+    return parent.endswith("_MSL") or parent in DATASET_GROUP_NAMES
+
 
 def audit_dataset(base_dir, report_path):
-    print(f"Auditing dataset in: {base_dir}")
-    
-    classes = {}
-    
-    image_extensions = {'.jpg', '.jpeg', '.png'}
-    
-    total_samples = 0
-    total_single_image_samples = 0
-    total_frame_sequence_samples = 0
-    broken_files = 0
-    empty_folders = 0
-    inconsistent_frame_counts = 0
-    
-    for root, dirs, files in os.walk(base_dir):
-        images = [f for f in files if os.path.splitext(f)[1].lower() in image_extensions]
-        
-        if len(images) > 0:
-            parent_name = os.path.basename(os.path.dirname(root))
-            folder_name = os.path.basename(root)
-            
-            # Identify class vs sample based on structure
-            dataset_group_names = {'Dataset_MSL', 'Dataset_MSL_Version 2', 'AlphabetsV2', 'NumberV2', 'SingleWordsV2'}
-            if parent_name.endswith('_MSL') or parent_name in dataset_group_names:
-                class_name = folder_name
-                if class_name not in classes:
-                    classes[class_name] = {'single_images': 0, 'frame_sequences': 0, 'broken_files': 0, 'total_samples': 0}
-                classes[class_name]['single_images'] += len(images)
-                classes[class_name]['total_samples'] += len(images)
-                total_single_image_samples += len(images)
-                total_samples += len(images)
-            else:
-                class_name = parent_name
-                if class_name not in classes:
-                    classes[class_name] = {'single_images': 0, 'frame_sequences': 0, 'broken_files': 0, 'total_samples': 0}
-                classes[class_name]['frame_sequences'] += 1
-                classes[class_name]['total_samples'] += 1
-                total_frame_sequence_samples += 1
-                total_samples += 1
-                
-                if len(images) == 0:
-                    empty_folders += 1
-                    
-    os.makedirs(os.path.dirname(report_path), exist_ok=True)
-    with open(report_path, 'w') as f:
-        f.write("# Static Dataset Audit Report\n\n")
-        f.write("## Overview\n")
-        f.write(f"- **Total number of static classes:** {len(classes)}\n")
-        f.write(f"- **Total number of samples:** {total_samples}\n")
-        f.write(f"  - Single-image samples: {total_single_image_samples}\n")
-        f.write(f"  - Frame-sequence samples: {total_frame_sequence_samples}\n")
-        f.write(f"- **Broken or missing files:** {broken_files}\n")
-        f.write(f"- **Empty frame folders:** {empty_folders}\n")
-        f.write(f"- **Inconsistent frame counts:** {inconsistent_frame_counts}\n\n")
-        
-        f.write("## Class Distribution\n")
-        f.write("| Class | Total Samples | Single Images | Frame Sequences |\n")
-        f.write("|-------|---------------|---------------|-----------------|\n")
-        
-        sorted_classes = sorted(classes.items(), key=lambda x: x[1]['total_samples'], reverse=True)
-        for class_name, counts in sorted_classes:
-            f.write(f"| {class_name} | {counts['total_samples']} | {counts['single_images']} | {counts['frame_sequences']} |\n")
-            
-        f.write("\n## Notes & Recommendations\n")
-        f.write("- If severe class imbalance is detected, we will use weighted loss during training.\n")
-        f.write("- Single-image samples and frame-sequence samples require different preprocessing before passing to the model.\n")
-        
+    if not os.path.isdir(base_dir):
+        raise FileNotFoundError(f"Dataset directory not found: {base_dir}")
+
+    class_counts = Counter()
+    formats = Counter()
+    sample_types = Counter()
+    sequence_lengths = defaultdict(list)
+    hashes = Counter()
+    broken_files = []
+    empty_folders = []
+
+    for current, dirs, files in os.walk(base_dir):
+        if not dirs and not files:
+            empty_folders.append(current)
+
+        image_names = [name for name in files if os.path.splitext(name)[1].lower() in IMAGE_EXTENSIONS]
+        landmark_names = [name for name in files if os.path.splitext(name)[1].lower() in LANDMARK_EXTENSIONS]
+        direct_class_folder = _is_direct_class_folder(current)
+        class_name = os.path.basename(current) if direct_class_folder else os.path.basename(os.path.dirname(current))
+
+        if direct_class_folder:
+            class_counts[class_name] += len(image_names)
+            sample_types["single_image"] += len(image_names)
+        elif image_names:
+            class_counts[class_name] += 1
+            sample_types["frame_sequence"] += 1
+            sequence_lengths[class_name].append(len(image_names))
+
+        for name in image_names:
+            path = os.path.join(current, name)
+            formats[os.path.splitext(name)[1].lower()] += 1
+            try:
+                with Image.open(path) as image:
+                    image.verify()
+                with open(path, "rb") as f:
+                    hashes[hashlib.sha256(f.read()).hexdigest()] += 1
+            except (OSError, ValueError) as exc:
+                broken_files.append((path, str(exc)))
+
+        if landmark_names:
+            landmark_class = os.path.basename(current)
+            class_counts[landmark_class] += len(landmark_names)
+            sample_types["landmark_file"] += len(landmark_names)
+            for name in landmark_names:
+                formats[os.path.splitext(name)[1].lower()] += 1
+
+    inconsistent_classes = {
+        label: sorted(set(counts))
+        for label, counts in sequence_lengths.items()
+        if len(set(counts)) > 1
+    }
+    duplicate_files = sum(count - 1 for count in hashes.values() if count > 1)
+    total_samples = sum(sample_types.values())
+
+    os.makedirs(os.path.dirname(os.path.abspath(report_path)), exist_ok=True)
+    lines = [
+        "# Static Dataset Audit",
+        "",
+        f"- Classes observed: {len(class_counts)}",
+        f"- Samples observed: {total_samples}",
+        f"- Sample types: {dict(sample_types)}",
+        f"- File formats: {dict(formats)}",
+        f"- Unreadable image files: {len(broken_files)}",
+        f"- Empty folders: {len(empty_folders)}",
+        f"- Exact duplicate image files: {duplicate_files}",
+        f"- Classes with inconsistent frame-sequence lengths: {len(inconsistent_classes)}",
+        "",
+        "## Class Distribution",
+        "",
+    ]
+    lines.extend(f"- {label}: {count}" for label, count in class_counts.most_common())
+    if inconsistent_classes:
+        lines.extend(["", "## Inconsistent Frame Counts", ""])
+        lines.extend(f"- {label}: {counts}" for label, counts in sorted(inconsistent_classes.items()))
+    if broken_files:
+        lines.extend(["", "## Unreadable Files", ""])
+        lines.extend(f"- `{path}`: {error}" for path, error in broken_files)
+    if empty_folders:
+        lines.extend(["", "## Empty Folders", ""])
+        lines.extend(f"- `{path}`" for path in empty_folders)
+
+    with open(report_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
     print(f"Report saved to {report_path}")
 
+
+def main():
+    parser = argparse.ArgumentParser(description="Audit static images, frame sequences, and landmark files.")
+    parser.add_argument("--dataset", default=DEFAULT_DATASET_DIR)
+    parser.add_argument("--report", default=DEFAULT_REPORT)
+    args = parser.parse_args()
+    audit_dataset(args.dataset, args.report)
+
+
 if __name__ == "__main__":
-    dataset_dir = r"C:\Users\anasa\OneDrive\Desktop\synctos\Datasets"
-    report_file = r"C:\Users\anasa\OneDrive\Desktop\synctos\outputs\reports\static_dataset_audit.md"
-    audit_dataset(dataset_dir, report_file)
+    main()

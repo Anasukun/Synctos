@@ -1,9 +1,7 @@
 import os
 import cv2
-import glob
 import random
 import mediapipe as mp
-import matplotlib.pyplot as plt
 
 mp_holistic = mp.solutions.holistic if hasattr(mp, 'solutions') else None
 if mp_holistic is None:
@@ -11,8 +9,9 @@ if mp_holistic is None:
 mp_drawing = mp.solutions.drawing_utils
 mp_drawing_styles = mp.solutions.drawing_styles
 
-DATASET_DIR = r"C:\Users\anasa\OneDrive\Desktop\synctos\Datasets"
-PREVIEW_OUT = r"C:\Users\anasa\OneDrive\Desktop\synctos\outputs\previews"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATASET_DIR = os.path.join(ROOT, "Datasets")
+PREVIEW_OUT = os.path.join(ROOT, "outputs", "previews")
 
 def preview_random_samples(num_samples=10):
     os.makedirs(PREVIEW_OUT, exist_ok=True)

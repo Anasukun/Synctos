@@ -1,91 +1,77 @@
-import os
-import cv2
+import argparse
 import glob
 import json
-import torch
+import os
+import sys
+
 import numpy as np
-import argparse
-import mediapipe as mp
-from static_preprocessing import preprocess_static_sample
-from train_static_temporal_classifier import StaticTemporalClassifier
+import torch
+from PIL import Image, ImageOps
 
-mp_holistic = mp.solutions.holistic if hasattr(mp, 'solutions') else None
-if mp_holistic is None:
-    from mediapipe.python.solutions import holistic as mp_holistic
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from scripts.predict import apply_logit_mask, load_static_model
+from scripts.robust_hand_detector import RobustHandDetector
+from scripts.static_preprocessing import preprocess_static_sample
 
-OUTPUTS_DIR = r"C:\Users\anasa\OneDrive\Desktop\synctos\outputs"
-CKPT_DIR = os.path.join(OUTPUTS_DIR, "checkpoints")
-CLASS_MAP_PATH = os.path.join(OUTPUTS_DIR, "static_class_map.json")
 
-def predict_from_frames(folder_path, threshold=0.70):
-    if not os.path.exists(CLASS_MAP_PATH):
-        print("Class map not found.")
-        return
-        
-    with open(CLASS_MAP_PATH, 'r') as f:
-        class_map = json.load(f)
-    inv_map = {v: k for k, v in class_map.items()}
-    num_classes = len(class_map)
-    
-    frames = sorted(glob.glob(os.path.join(folder_path, "*.jpg")) + glob.glob(os.path.join(folder_path, "*.png")))
-    if not frames:
-        print(f"No images found in {folder_path}")
-        return
-        
-    # Extract landmarks
-    from extract_static_landmarks import extract_landmarks_from_results
-    all_landmarks = []
-    with mp_holistic.Holistic(static_image_mode=False, min_detection_confidence=0.5) as holistic:
-        for f_path in frames:
-            img = cv2.imread(f_path)
-            if img is not None:
-                results = holistic.process(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
-                lm, _, _ = extract_landmarks_from_results(results)
-                all_landmarks.append(lm)
-                
-    if not all_landmarks:
-        print("Failed to extract any landmarks.")
-        return
-        
-    # Preprocess
-    landmarks_arr = np.array(all_landmarks)
-    processed = preprocess_static_sample(landmarks_arr, target_frames=16) # (16, 50, 3)
-    input_tensor = torch.FloatTensor(processed).unsqueeze(0) # (1, 16, 50, 3)
-    input_dim = 150 # (50 * 3)
-    
-    # Load model (Assuming Temporal Classifier for frames)
-    ckpt_path = os.path.join(CKPT_DIR, "static_temporal_best.pth")
-    if not os.path.exists(ckpt_path):
-        print("Model checkpoint not found.")
-        return
-        
-    model = StaticTemporalClassifier(input_dim=input_dim, num_classes=num_classes)
-    model.load_state_dict(torch.load(ckpt_path, map_location='cpu'))
-    model.eval()
-    
-    with torch.no_grad():
-        outputs = model(input_tensor)
-        probs = torch.softmax(outputs, dim=1)[0]
-        
-    top3_prob, top3_idx = torch.topk(probs, 3)
-    
-    print("\n--- Static Inference Results (Frames) ---")
-    print(f"Class Map Used: {CLASS_MAP_PATH}")
-    print(f"Processed Tensor Shape: {input_tensor.shape}")
-    print("Top-3 Predictions:")
-    for i in range(3):
-        idx = top3_idx[i].item()
-        p = top3_prob[i].item()
-        print(f"  {i+1}. {inv_map[idx]} ({p:.4f})")
-        
-    top1_p = top3_prob[0].item()
-    if top1_p < threshold:
-        print(f"\nFinal output: uncertain / try again (Confidence {top1_p:.4f} < {threshold})")
-    else:
-        print(f"\nFinal output: {inv_map[top3_idx[0].item()]}")
+def predict_from_frames(folder_path, threshold=0.70, margin=0.15, static_type="all"):
+    patterns = ("*.jpg", "*.jpeg", "*.png", "*.JPG", "*.JPEG", "*.PNG")
+    frame_paths = sorted({path for pattern in patterns for path in glob.glob(os.path.join(folder_path, pattern))})
+    if not frame_paths:
+        return {"status": "ERROR", "error": f"No image frames found in {folder_path}"}
+
+    model, idx_to_label, label_groups, device = load_static_model()
+    probabilities = []
+    detector = RobustHandDetector(max_attempts=1)
+    try:
+        for frame_path in frame_paths:
+            image = ImageOps.exif_transpose(Image.open(frame_path)).convert("RGB")
+            landmarks, _, _, _, _ = detector.detect(image)
+            if landmarks is None:
+                continue
+            processed, _ = preprocess_static_sample(landmarks, target_frames=1)
+            if processed is None:
+                continue
+            tensor = torch.tensor(processed.reshape(1, -1), dtype=torch.float32, device=device)
+            with torch.no_grad():
+                probabilities.append(apply_logit_mask(model(tensor), static_type, label_groups, idx_to_label).cpu().numpy())
+    finally:
+        detector.close()
+
+    if not probabilities:
+        return {
+            "status": "NO RELIABLE HAND DETECTION",
+            "total_frames": len(frame_paths),
+            "detected_frames": 0,
+        }
+
+    averaged = np.mean(probabilities, axis=0)
+    top_indices = np.argsort(averaged)[::-1][:3]
+    top3 = [{"sign": idx_to_label[int(idx)], "confidence": float(averaged[idx])} for idx in top_indices]
+    top_margin = top3[0]["confidence"] - (top3[1]["confidence"] if len(top3) > 1 else 0.0)
+    uncertain = top3[0]["confidence"] < threshold or top_margin < margin
+    return {
+        "status": "UNKNOWN / UNSURE" if uncertain else "CONFIDENT",
+        "prediction": "UNKNOWN / UNSURE" if uncertain else top3[0]["sign"],
+        "confidence": top3[0]["confidence"],
+        "top1_top2_margin": top_margin,
+        "total_frames": len(frame_paths),
+        "detected_frames": len(probabilities),
+        "top3": top3,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--frames", required=True, help="Folder containing ordered near-static image frames")
+    parser.add_argument("--threshold", type=float, default=0.70)
+    parser.add_argument("--margin", type=float, default=0.15)
+    parser.add_argument("--static-type", choices=["all", "alphabet", "number", "word_action"], default="all")
+    args = parser.parse_args()
+    result = predict_from_frames(args.frames, args.threshold, args.margin, args.static_type)
+    print(json.dumps(result, indent=2))
+    raise SystemExit(1 if result.get("status") == "ERROR" else 0)
+
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--frames", type=str, required=True, help="Path to folder containing ordered frames")
-    args = parser.parse_args()
-    predict_from_frames(args.frames)
+    main()

@@ -1,0 +1,161 @@
+{
+  "dataset_used": "deduplicated motion tensors in data/processed/graphs",
+  "split_method": "research_session_grouped",
+  "signer_ids": "filename_heuristic_pending_human_validation",
+  "signer_independent": false,
+  "research_only_run": true,
+  "model_checkpoint": "outputs\\checkpoints\\motion_stgcn_grouped_v2\\motion_stgcn_grouped_v2_best.pth",
+  "best_epoch": 30,
+  "best_validation_macro_f1": 0.7776392264388939,
+  "best_generalization_score": 0.6738625891423573,
+  "evaluation": {
+    "train": {
+      "loss": 1.9978712308602256,
+      "accuracy": 0.9809376609994848,
+      "top2_accuracy": 0.9961360123647605,
+      "top3_accuracy": 0.9981968057702215,
+      "macro_f1": 0.9851925010319672,
+      "samples": 3882
+    },
+    "validation": {
+      "loss": 2.072544438498361,
+      "accuracy": 0.8287752675386445,
+      "top2_accuracy": 0.9120095124851367,
+      "top3_accuracy": 0.9369797859690844,
+      "macro_f1": 0.7776392264388939,
+      "samples": 841
+    },
+    "test": {
+      "loss": 2.2121454844107995,
+      "accuracy": 0.812958435207824,
+      "top2_accuracy": 0.8948655256723717,
+      "top3_accuracy": 0.9205378973105135,
+      "macro_f1": 0.7605708444241462,
+      "samples": 818
+    }
+  },
+  "train_test_top1_gap": 0.1679792257916608,
+  "release_gates": {
+    "authoritative_signer_held_out": false,
+    "test_top1_at_least_0_90": false,
+    "test_top3_at_least_0_96": false,
+    "test_macro_f1_at_least_0_85": false,
+    "train_test_top1_gap_at_most_0_08": false
+  },
+  "status": "research_only",
+  "status_note": "Passing these gates still requires genuine external/OOV data, calibration, BIM expert review, and human-factors testing.",
+  "validation_confused_classes": [
+    {
+      "count": 6,
+      "true": "bila",
+      "predicted": "dari"
+    },
+    {
+      "count": 5,
+      "true": "panas",
+      "predicted": "berapa"
+    },
+    {
+      "count": 3,
+      "true": "tolong",
+      "predicted": "suka"
+    },
+    {
+      "count": 3,
+      "true": "pandai",
+      "predicted": "mana"
+    },
+    {
+      "count": 3,
+      "true": "panas_2",
+      "predicted": "berapa"
+    },
+    {
+      "count": 3,
+      "true": "nasi",
+      "predicted": "hi"
+    },
+    {
+      "count": 3,
+      "true": "nasi",
+      "predicted": "berapa"
+    },
+    {
+      "count": 3,
+      "true": "masalah",
+      "predicted": "bila"
+    }
+  ],
+  "final_test_confused_classes": [
+    {
+      "count": 6,
+      "true": "anak_lelaki",
+      "predicted": "pergi"
+    },
+    {
+      "count": 5,
+      "true": "siapa",
+      "predicted": "perempuan"
+    },
+    {
+      "count": 5,
+      "true": "nasi_lemak",
+      "predicted": "nasi"
+    },
+    {
+      "count": 5,
+      "true": "anak_perempuan",
+      "predicted": "anak_lelaki"
+    },
+    {
+      "count": 4,
+      "true": "ayah",
+      "predicted": "lelaki"
+    },
+    {
+      "count": 3,
+      "true": "payung",
+      "predicted": "teh_tarik"
+    },
+    {
+      "count": 3,
+      "true": "panas_2",
+      "predicted": "berapa"
+    },
+    {
+      "count": 3,
+      "true": "mohon",
+      "predicted": "buat"
+    }
+  ],
+  "raw_video_inference": {
+    "status": "UNKNOWN / UNSURE",
+    "video": "bagaimana_2_2_1.mp4",
+    "prediction": "UNKNOWN / UNSURE",
+    "confidence": 0.17329250276088715,
+    "top1_top2_margin": 0.014852076768875122,
+    "threshold": 0.7,
+    "margin_threshold": 0.1,
+    "total_frames": 45,
+    "valid_frame_count": 17,
+    "top3": [
+      {
+        "sign": "kereta",
+        "confidence": 0.17329250276088715
+      },
+      {
+        "sign": "bagaimana",
+        "confidence": 0.15844042599201202
+      },
+      {
+        "sign": "bahasa_isyarat",
+        "confidence": 0.14132477343082428
+      }
+    ]
+  },
+  "unknown_unsure_threshold": {
+    "confidence": 0.7,
+    "top1_top2_margin": 0.1,
+    "min_valid_frames": 8
+  }
+}

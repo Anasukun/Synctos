@@ -2,7 +2,6 @@ import os
 import json
 import torch
 import numpy as np
-from torch.utils.data import Dataset
 
 GRAPH_OUT = "data/processed/graphs"
 CHECKPOINT_DIR = "outputs/checkpoints"

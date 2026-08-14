@@ -1,3 +1,4 @@
+import argparse
 import os
 import sys
 import numpy as np
@@ -9,15 +10,16 @@ from sklearn.metrics import f1_score, accuracy_score
 import json
 import random
 
-sys.path.append(r"C:\Users\anasa\OneDrive\Desktop\synctos")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(ROOT)
 try:
     from stgcn_models.stgcn import LightweightStaticSTGCN
 except ImportError:
     print("Warning: stgcn_models not found. Please ensure it exists for this script.")
     LightweightStaticSTGCN = None
 
-PROCESSED_DIR = r"C:\Users\anasa\OneDrive\Desktop\synctos\data\processed"
-OUTPUTS_DIR = r"C:\Users\anasa\OneDrive\Desktop\synctos\outputs"
+PROCESSED_DIR = os.path.join(ROOT, "data", "processed")
+OUTPUTS_DIR = os.path.join(ROOT, "outputs")
 CKPT_DIR = os.path.join(OUTPUTS_DIR, "checkpoints")
 
 def set_seed(seed=42):
@@ -27,7 +29,13 @@ def set_seed(seed=42):
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
 
-def train_stgcn():
+def train_stgcn(research_only=False, epochs=50, patience=8):
+    if not research_only:
+        raise RuntimeError(
+            "Refusing real-world static training: current static splits are not authoritative "
+            "signer-held-out data. See REAL_WORLD_TRAINING.md. Pass --research-only only for "
+            "a non-deployable experiment."
+        )
     if LightweightStaticSTGCN is None:
         return
         
@@ -91,18 +99,23 @@ def train_stgcn():
     
     try:
         # C=4 due to added geometric distance feature
-        model = LightweightStaticSTGCN(in_channels=4, num_class=num_classes, graph_args=None).to(device)
+        model = LightweightStaticSTGCN(
+            in_channels=4,
+            num_class=num_classes,
+            graph_args=None,
+            dropout=0.40,
+        ).to(device)
     except Exception as e:
         print(f"Failed to instantiate ST-GCN: {e}")
         return
         
-    criterion = nn.CrossEntropyLoss(weight=tensor_weights)
-    optimizer = optim.Adam(model.parameters(), lr=1e-3)
+    criterion = nn.CrossEntropyLoss(weight=tensor_weights, label_smoothing=0.08)
+    optimizer = optim.AdamW(model.parameters(), lr=1e-3, weight_decay=5e-4)
     scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.5, patience=5)
     
     best_f1 = 0.0
-    epochs = 50
     start_epoch = 0
+    stale_epochs = 0
     
     latest_ckpt_path = os.path.join(CKPT_DIR, "static_stgcn_latest.pth")
     best_ckpt_path = os.path.join(CKPT_DIR, "static_stgcn_best.pth")
@@ -159,10 +172,22 @@ def train_stgcn():
         
         if val_f1 > best_f1:
             best_f1 = val_f1
+            stale_epochs = 0
             torch.save(model.state_dict(), best_ckpt_path)
             print("  --> Best model saved!")
+        else:
+            stale_epochs += 1
+
+        if stale_epochs >= patience:
+            print(f"Early stopping after {patience} stale epochs.")
+            break
             
     print(f"Training complete. Best Validation Macro F1: {best_f1:.4f}")
 
 if __name__ == "__main__":
-    train_stgcn()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--epochs", type=int, default=50)
+    parser.add_argument("--patience", type=int, default=8)
+    parser.add_argument("--research-only", action="store_true")
+    args = parser.parse_args()
+    train_stgcn(research_only=args.research_only, epochs=args.epochs, patience=args.patience)

@@ -1,4 +1,3 @@
-import torch
 import torch.nn as nn
 from stgcn_models.stgcn import STGCN, LightweightStaticSTGCN
 

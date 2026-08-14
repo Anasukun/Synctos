@@ -1,5 +1,4 @@
 import os
-import json
 
 KAGGLE_SOURCES = [
     "pradeepisawasan/malaysian-sign-language-msl-image-dataset"

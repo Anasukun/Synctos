@@ -1,4 +1,5 @@
 import os
+import sys
 import numpy as np
 import torch
 import torch.nn as nn
@@ -7,30 +8,13 @@ from torch.utils.data import TensorDataset, DataLoader
 from sklearn.metrics import f1_score, accuracy_score
 import json
 
-PROCESSED_DIR = r"C:\Users\anasa\OneDrive\Desktop\synctos\data\processed"
-OUTPUTS_DIR = r"C:\Users\anasa\OneDrive\Desktop\synctos\outputs"
-CKPT_DIR = os.path.join(OUTPUTS_DIR, "checkpoints")
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from stgcn_models.static_mlp import StaticMLP
 
-class StaticMLP(nn.Module):
-    def __init__(self, input_dim=150, num_classes=44):
-        super(StaticMLP, self).__init__()
-        self.net = nn.Sequential(
-            nn.Linear(input_dim, 256),
-            nn.BatchNorm1d(256),
-            nn.ReLU(),
-            nn.Dropout(0.3),
-            nn.Linear(256, 128),
-            nn.BatchNorm1d(128),
-            nn.ReLU(),
-            nn.Dropout(0.3),
-            nn.Linear(128, num_classes)
-        )
-        
-    def forward(self, x):
-        # x is (batch, frames, V, C) or (batch, V, C)
-        # We flatten everything after batch
-        x = x.view(x.size(0), -1)
-        return self.net(x)
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PROCESSED_DIR = os.path.join(PROJECT_ROOT, "data", "processed")
+OUTPUTS_DIR = os.path.join(PROJECT_ROOT, "outputs")
+CKPT_DIR = os.path.join(OUTPUTS_DIR, "checkpoints")
 
 def train_mlp():
     os.makedirs(CKPT_DIR, exist_ok=True)

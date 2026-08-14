@@ -1,10 +1,10 @@
 # Static Signs Model Implementation Plan
 
+> Historical implementation plan. Current audited readiness is documented in `README.md` and `MODEL_GENERALIZATION_SUMMARY.md`; those reports override earlier prototype assumptions below.
+
 ## Project Context
 
-The Motion ST-GCN model has already reached prototype-ready performance and should now be treated as a frozen working baseline.
-
-Do not modify the Motion model pipeline unless absolutely necessary.
+The motion ST-GCN was originally treated as a frozen prototype baseline. The final audit found that its split is not signer-independent and its train-to-test gap is too large, so it is research/demo only and must be retrained on authoritative held-out signers.
 
 The next stage is to build a separate Static Signs model pipeline.
 
@@ -550,7 +550,7 @@ Recommended inference scripts:
 ```text
 scripts/predict_motion_from_video.py
 scripts/predict_motion_from_frames.py
-scripts/predict_static_from_image.py
+scripts/predict_image.py
 scripts/predict_static_from_frames.py
 ```
 
@@ -592,7 +592,7 @@ This prevents debugging confusion between:
 After the best static model is selected, create:
 
 ```text
-scripts/predict_static_from_image.py
+scripts/predict_image.py
 scripts/predict_static_from_frames.py
 ```
 

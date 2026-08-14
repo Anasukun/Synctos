@@ -11,22 +11,20 @@ import mediapipe as mp
 from PIL import Image, ImageOps
 
 # Local imports
-sys.path.append(r"C:\Users\anasa\OneDrive\Desktop\synctos")
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(PROJECT_ROOT)
 from scripts.static_preprocessing import preprocess_static_sample
-from scripts.robust_hand_detector import RobustHandDetector, process_hands_to_tensor, score_candidate
+from scripts.preprocess_skeleton import normalize_skeleton
+from scripts.robust_hand_detector import RobustHandDetector
+from scripts.predict_video import load_motion_model as load_grouped_motion_model
 
 try:
-    from scripts.train_static_mlp import StaticMLP
+    from stgcn_models.static_mlp import StaticMLP
 except ImportError:
     StaticMLP = None
 
-try:
-    from stgcn_models.stgcn import STGCN
-except ImportError:
-    STGCN = None
-
 # Global setup
-OUTPUTS_DIR = r"C:\Users\anasa\OneDrive\Desktop\synctos\outputs"
+OUTPUTS_DIR = os.path.join(PROJECT_ROOT, "outputs")
 CKPT_DIR = os.path.join(OUTPUTS_DIR, "checkpoints")
 
 mp_holistic = mp.solutions.holistic
@@ -39,7 +37,7 @@ def load_static_model():
     config_path = os.path.join(model_dir, "robust_static_feature_config.json")
     ckpt_path = os.path.join(model_dir, "static_mlp_best.pth")
     # Load formal groups from configs now
-    label_groups_path = r"C:\Users\anasa\OneDrive\Desktop\synctos\configs\static_label_groups.json"
+    label_groups_path = os.path.join(PROJECT_ROOT, "configs", "static_label_groups.json")
     
     with open(class_map_path, 'r') as f:
         class_map = json.load(f)
@@ -57,22 +55,16 @@ def load_static_model():
             
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     model = StaticMLP(input_dim=50*in_channels, num_classes=len(class_map)).to(device)
-    model.load_state_dict(torch.load(ckpt_path, map_location=device))
+    model.load_state_dict(torch.load(ckpt_path, map_location=device, weights_only=True))
     model.eval()
     return model, inv_map, label_groups, device
 
 def load_motion_model():
-    model_path = os.path.join(CKPT_DIR, "motion_stgcn_best.pth")
-    class_map_path = os.path.join(CKPT_DIR, "class_map.json")
-    
-    with open(class_map_path, "r") as f:
-        class_map = json.load(f)
-        
-    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    model = STGCN(in_channels=3, num_class=len(class_map), graph_args=None, edge_importance_weighting=True).to(device)
-    model.load_state_dict(torch.load(model_path, map_location=device))
-    model.eval()
-    return model, class_map, device
+    model, idx_to_label, temporal_length, feature_mode, device = load_grouped_motion_model()
+    if feature_mode != "coords":
+        raise RuntimeError("Interactive motion modes currently support coordinate-only grouped checkpoints.")
+    class_map = {str(idx): label for idx, label in idx_to_label.items()}
+    return model, class_map, device, temporal_length
 
 def extract_motion_landmarks(results):
     rh_data, lh_data, pose_data = np.zeros((21, 3)), np.zeros((21, 3)), np.zeros((8, 3))
@@ -97,12 +89,7 @@ def extract_motion_landmarks(results):
     return np.concatenate((rh_data, lh_data, pose_data)), has_hand
 
 def normalize_skeleton_motion(lm):
-    mid_shoulder = np.expand_dims((lm[:, 45, :] + lm[:, 46, :]) / 2.0, axis=1)
-    lm_centered = lm - mid_shoulder
-    shoulder_dist = np.linalg.norm(lm[:, 45, :] - lm[:, 46, :], axis=1)
-    shoulder_dist[shoulder_dist < 1e-5] = 1.0
-    shoulder_dist = np.expand_dims(np.expand_dims(shoulder_dist, axis=1), axis=2)
-    return lm_centered / shoulder_dist
+    return normalize_skeleton(lm)
 
 def apply_logit_mask(logits, static_type, label_groups, inv_map):
     """
@@ -232,7 +219,7 @@ def run_static_npy(npy_path, threshold=0.70, margin=0.15, static_type="all"):
     if top3_prob[0].item() >= threshold and actual_margin >= margin:
         print(f"\nFinal: {pred_label}")
     else:
-        print(f"\nFinal: UNCERTAIN")
+        print("\nFinal: UNCERTAIN")
 
 def run_static_burst(threshold=0.70, margin=0.15, static_type="all"):
     model, inv_map, label_groups, device = load_static_model()
@@ -325,16 +312,17 @@ def run_static_burst(threshold=0.70, margin=0.15, static_type="all"):
 
 # --- MOTION MODES ---
 
-def run_motion_video(source_path=None, threshold=0.70):
-    model, class_map, device = load_motion_model()
+def run_motion_video(source_path=None, threshold=0.70, margin=0.10, min_valid_frames=8):
+    model, class_map, device, temporal_length = load_motion_model()
     
-    BUFFER_LENGTH = 64
+    BUFFER_LENGTH = temporal_length
     EMA_ALPHA = 0.30
     VOTE_WINDOW_SIZE = 10
     HOLD_DURATION = 1.0 
     
     frames_buffer = deque(maxlen=BUFFER_LENGTH)
     imputed_tracker = deque(maxlen=BUFFER_LENGTH) 
+    valid_tracker = deque(maxlen=BUFFER_LENGTH)
     
     consecutive_missing = 0
     last_known_lm = None
@@ -374,12 +362,17 @@ def run_motion_video(source_path=None, threshold=0.70):
 
         frames_buffer.append(lm)
         imputed_tracker.append(is_imputed)
+        valid_tracker.append(has_hand)
         
         total_imputed = sum(imputed_tracker)
+        total_valid = sum(valid_tracker)
         
         if len(frames_buffer) == BUFFER_LENGTH:
             if consecutive_missing > 3:
                 current_prediction_str = "Dropout > 3 (Low Quality)"
+                smoothed_probs = None
+            elif total_valid < min_valid_frames:
+                current_prediction_str = "NO RELIABLE HAND MOTION DETECTED"
                 smoothed_probs = None
             elif total_imputed > 10:
                 current_prediction_str = "Not enough clean frames"
@@ -399,9 +392,11 @@ def run_motion_video(source_path=None, threshold=0.70):
                 
                 conf = np.max(smoothed_probs)
                 idx = np.argmax(smoothed_probs)
+                sorted_probs = np.sort(smoothed_probs)[::-1]
+                top_margin = sorted_probs[0] - sorted_probs[1] if len(sorted_probs) > 1 else sorted_probs[0]
                 pred_class = class_map.get(str(idx), "Unknown")
                 
-                if conf >= threshold:
+                if conf >= threshold and top_margin >= margin:
                     vote_queue.append(pred_class)
                 else:
                     vote_queue.append("UNCERTAIN")
@@ -424,17 +419,18 @@ def run_motion_video(source_path=None, threshold=0.70):
             
         cv2.rectangle(display_frame, (0,0), (640, 120), (0,0,0), -1)
         
-        color = (0, 255, 0) if current_prediction_str not in ["Uncertain", "Waiting for frames...", "Not enough clean frames", "Dropout > 3 (Low Quality)"] else (0, 255, 255)
+        color = (0, 255, 0) if current_prediction_str not in ["Uncertain", "Waiting for frames...", "Not enough clean frames", "Dropout > 3 (Low Quality)", "NO RELIABLE HAND MOTION DETECTED"] else (0, 255, 255)
         if "clean frames" in current_prediction_str or "Dropout" in current_prediction_str: color = (0, 0, 255)
+        if "NO RELIABLE" in current_prediction_str: color = (0, 0, 255)
         
         cv2.putText(display_frame, f"Pred: {current_prediction_str} ({current_confidence:.2f})", (10,30), cv2.FONT_HERSHEY_SIMPLEX, 1, color, 2, cv2.LINE_AA)
         
         frame_status = "VALID" if has_hand else ("IMPUTED" if is_imputed else "DROPPED")
         color_status = (0,255,0) if has_hand else ((0,255,255) if is_imputed else (0,0,255))
         
-        valid_perc = 100 * (len(frames_buffer) - total_imputed) / max(1, len(frames_buffer))
+        valid_perc = 100 * total_valid / max(1, len(frames_buffer))
         cv2.putText(display_frame, f"Status: {frame_status} | Buf: {len(frames_buffer)}/64 | Valid: {valid_perc:.0f}%", (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color_status, 1, cv2.LINE_AA)
-        cv2.putText(display_frame, f"Imputed Frames (last 64): {total_imputed}/10 limit | Missing Streak: {consecutive_missing}/3", (10, 85), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200,200,200), 1, cv2.LINE_AA)
+        cv2.putText(display_frame, f"Valid Frames: {total_valid}/{min_valid_frames} min | Imputed: {total_imputed}/10 | Missing Streak: {consecutive_missing}/3", (10, 85), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200,200,200), 1, cv2.LINE_AA)
         cv2.putText(display_frame, f"Model: ST-GCN | Cfg: normalize_skeleton | Vote Queue: {len(vote_queue)}", (10, 110), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200,200,200), 1, cv2.LINE_AA)
         
         cv2.imshow('Motion Predictor (Stabilized)', display_frame)
@@ -445,8 +441,8 @@ def run_motion_video(source_path=None, threshold=0.70):
     cv2.destroyAllWindows()
     detector.close()
 
-def run_motion_burst(threshold=0.70):
-    model, class_map, device = load_motion_model()
+def run_motion_burst(threshold=0.70, margin=0.10, min_valid_frames=8):
+    model, class_map, device, temporal_length = load_motion_model()
     cap = cv2.VideoCapture(0)
     detector = mp_holistic.Holistic(min_detection_confidence=0.5, min_tracking_confidence=0.5)
     
@@ -514,15 +510,19 @@ def run_motion_burst(threshold=0.70):
                             clean_lms.append(lm) 
                             
                 T = len(clean_lms)
+                valid_count = sum(1 for _, has_hand in burst_landmarks if has_hand)
                 if T == 0:
                     final_prediction = "No frames captured."
+                elif valid_count < min_valid_frames:
+                    final_prediction = "NO RELIABLE HAND MOTION DETECTED"
+                    print(f"\nBurst rejected: only {valid_count}/{min_valid_frames} valid hand frames.")
                 else:
                     lm_np = np.array(clean_lms)
-                    if T < 64:
-                        pad = np.zeros((64 - T, 50, 3))
+                    if T < temporal_length:
+                        pad = np.zeros((temporal_length - T, 50, 3))
                         lm_np = np.concatenate((lm_np, pad), axis=0)
-                    elif T > 64:
-                        indices = np.linspace(0, T-1, 64, dtype=int)
+                    elif T > temporal_length:
+                        indices = np.linspace(0, T-1, temporal_length, dtype=int)
                         lm_np = lm_np[indices]
                         
                     lm_norm = normalize_skeleton_motion(lm_np) 
@@ -534,13 +534,15 @@ def run_motion_burst(threshold=0.70):
                         probs = torch.nn.functional.softmax(model(tensor), dim=1)[0]
                     top3_prob, top3_idx = torch.topk(probs, 3)
                     top1_conf = top3_prob[0].item()
+                    top2_conf = top3_prob[1].item()
+                    top_margin = top1_conf - top2_conf
                     
-                    if top1_conf >= threshold:
+                    if top1_conf >= threshold and top_margin >= margin:
                         final_prediction = f"{class_map.get(str(top3_idx[0].item()), 'Unknown')} ({top1_conf:.2f})"
                     else:
                         final_prediction = f"UNCERTAIN ({top1_conf:.2f})"
-                    print(f"\nBurst Clip Captured ({T} frames, resampled to 64).")
-                    print(f"Prediction: {final_prediction}")
+                    print(f"\nBurst Clip Captured ({T} frames, {valid_count} valid, resampled to {temporal_length}).")
+                    print(f"Prediction: {final_prediction} | Margin: {top_margin:.2f}")
                     
                 state = "IDLE"
                 burst_landmarks = []
@@ -576,9 +578,9 @@ def main():
         if not args.source: print("Error: --source is required for static-npy")
         else: run_static_npy(args.source, args.threshold, args.margin, args.static_type)
     elif args.mode == "motion-video":
-        run_motion_video(args.source, args.threshold)
+        run_motion_video(args.source, args.threshold, args.margin)
     elif args.mode == "motion-burst":
-        run_motion_burst(args.threshold)
+        run_motion_burst(args.threshold, args.margin)
 
 if __name__ == "__main__":
     main()

@@ -1,4 +1,3 @@
-import cv2
 import numpy as np
 import mediapipe as mp
 from PIL import Image, ImageOps, ImageEnhance

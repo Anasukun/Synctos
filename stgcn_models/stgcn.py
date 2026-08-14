@@ -85,7 +85,7 @@ class STGCN(nn.Module):
     Spatial Temporal Graph Convolutional Networks.
     N, C, T, V, M
     """
-    def __init__(self, in_channels, num_class, graph_args, edge_importance_weighting=True, **kwargs):
+    def __init__(self, in_channels, num_class, graph_args, edge_importance_weighting=True, dropout=0.2, **kwargs):
         super().__init__()
         
         # Load graph
@@ -102,15 +102,15 @@ class STGCN(nn.Module):
         self.data_bn = nn.BatchNorm1d(in_channels * A.shape[1])
 
         self.st_gcn_networks = nn.ModuleList((
-            st_gcn_block(in_channels, 64, kernel_size, 1, residual=False),
-            st_gcn_block(64, 64, kernel_size, 1),
-            st_gcn_block(64, 64, kernel_size, 1),
-            st_gcn_block(64, 128, kernel_size, 2),
-            st_gcn_block(128, 128, kernel_size, 1),
-            st_gcn_block(128, 128, kernel_size, 1),
-            st_gcn_block(128, 256, kernel_size, 2),
-            st_gcn_block(256, 256, kernel_size, 1),
-            st_gcn_block(256, 256, kernel_size, 1),
+            st_gcn_block(in_channels, 64, kernel_size, 1, dropout=dropout, residual=False),
+            st_gcn_block(64, 64, kernel_size, 1, dropout=dropout),
+            st_gcn_block(64, 64, kernel_size, 1, dropout=dropout),
+            st_gcn_block(64, 128, kernel_size, 2, dropout=dropout),
+            st_gcn_block(128, 128, kernel_size, 1, dropout=dropout),
+            st_gcn_block(128, 128, kernel_size, 1, dropout=dropout),
+            st_gcn_block(128, 256, kernel_size, 2, dropout=dropout),
+            st_gcn_block(256, 256, kernel_size, 1, dropout=dropout),
+            st_gcn_block(256, 256, kernel_size, 1, dropout=dropout),
         ))
 
         # Edge importance weighting
@@ -153,8 +153,15 @@ class LightweightStaticSTGCN(STGCN):
     """
     A shallower version for static signs (8-16 frames).
     """
-    def __init__(self, in_channels, num_class, graph_args, edge_importance_weighting=True, **kwargs):
-        super().__init__(in_channels, num_class, graph_args, edge_importance_weighting, **kwargs)
+    def __init__(self, in_channels, num_class, graph_args, edge_importance_weighting=True, dropout=0.35, **kwargs):
+        super().__init__(
+            in_channels,
+            num_class,
+            graph_args,
+            edge_importance_weighting,
+            dropout=dropout,
+            **kwargs,
+        )
         
         # Override networks for a lighter model
         from bim_graph.graph_definition import get_adjacency_matrix
@@ -164,11 +171,11 @@ class LightweightStaticSTGCN(STGCN):
         kernel_size = (temporal_kernel_size, spatial_kernel_size)
         
         self.st_gcn_networks = nn.ModuleList((
-            st_gcn_block(in_channels, 64, kernel_size, 1, residual=False),
-            st_gcn_block(64, 64, kernel_size, 1),
-            st_gcn_block(64, 128, kernel_size, 2),
-            st_gcn_block(128, 128, kernel_size, 1),
-            st_gcn_block(128, 256, kernel_size, 2)
+            st_gcn_block(in_channels, 64, kernel_size, 1, dropout=dropout, residual=False),
+            st_gcn_block(64, 64, kernel_size, 1, dropout=dropout),
+            st_gcn_block(64, 128, kernel_size, 2, dropout=dropout),
+            st_gcn_block(128, 128, kernel_size, 1, dropout=dropout),
+            st_gcn_block(128, 256, kernel_size, 2, dropout=dropout)
         ))
         
         if edge_importance_weighting:
@@ -176,3 +183,68 @@ class LightweightStaticSTGCN(STGCN):
                 nn.Parameter(torch.ones(self.A.size()))
                 for i in self.st_gcn_networks
             ])
+
+
+class CompactMotionSTGCN(STGCN):
+    """
+    Smaller ST-GCN for CPU-friendly grouped motion retraining.
+    Keeps the same graph-convolution structure and tensor contract as STGCN.
+    """
+    def __init__(self, in_channels, num_class, graph_args=None, edge_importance_weighting=True, dropout=0.25, **kwargs):
+        super().__init__(in_channels, num_class, graph_args, edge_importance_weighting, dropout=dropout, **kwargs)
+
+        from bim_graph.graph_definition import get_adjacency_matrix
+        A = get_adjacency_matrix()
+        spatial_kernel_size = A.shape[0]
+        temporal_kernel_size = 7
+        kernel_size = (temporal_kernel_size, spatial_kernel_size)
+
+        self.st_gcn_networks = nn.ModuleList((
+            st_gcn_block(in_channels, 32, kernel_size, 1, dropout=dropout, residual=False),
+            st_gcn_block(32, 32, kernel_size, 1, dropout=dropout),
+            st_gcn_block(32, 64, kernel_size, 2, dropout=dropout),
+            st_gcn_block(64, 64, kernel_size, 1, dropout=dropout),
+            st_gcn_block(64, 128, kernel_size, 2, dropout=dropout),
+            st_gcn_block(128, 128, kernel_size, 1, dropout=dropout),
+        ))
+
+        if edge_importance_weighting:
+            self.edge_importance = nn.ParameterList([
+                nn.Parameter(torch.ones(self.A.size()))
+                for _ in self.st_gcn_networks
+            ])
+        else:
+            self.edge_importance = [1] * len(self.st_gcn_networks)
+
+        self.fcn = nn.Conv2d(128, num_class, kernel_size=1)
+
+
+class TinyMotionSTGCN(STGCN):
+    """
+    Very small ST-GCN for CPU-only retraining experiments.
+    """
+    def __init__(self, in_channels, num_class, graph_args=None, edge_importance_weighting=True, dropout=0.30, **kwargs):
+        super().__init__(in_channels, num_class, graph_args, edge_importance_weighting, dropout=dropout, **kwargs)
+
+        from bim_graph.graph_definition import get_adjacency_matrix
+        A = get_adjacency_matrix()
+        spatial_kernel_size = A.shape[0]
+        temporal_kernel_size = 5
+        kernel_size = (temporal_kernel_size, spatial_kernel_size)
+
+        self.st_gcn_networks = nn.ModuleList((
+            st_gcn_block(in_channels, 16, kernel_size, 1, dropout=dropout, residual=False),
+            st_gcn_block(16, 32, kernel_size, 2, dropout=dropout),
+            st_gcn_block(32, 64, kernel_size, 2, dropout=dropout),
+            st_gcn_block(64, 64, kernel_size, 1, dropout=dropout),
+        ))
+
+        if edge_importance_weighting:
+            self.edge_importance = nn.ParameterList([
+                nn.Parameter(torch.ones(self.A.size()))
+                for _ in self.st_gcn_networks
+            ])
+        else:
+            self.edge_importance = [1] * len(self.st_gcn_networks)
+
+        self.fcn = nn.Conv2d(64, num_class, kernel_size=1)

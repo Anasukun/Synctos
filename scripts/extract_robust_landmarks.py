@@ -9,11 +9,12 @@ import mediapipe as mp
 from PIL import Image, ImageOps
 
 import sys
-sys.path.append(r"C:\Users\anasa\OneDrive\Desktop\synctos")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(ROOT)
 from scripts.robust_hand_detector import RobustHandDetector, process_hands_to_tensor
 
-LANDMARKS_OUT = r"C:\Users\anasa\OneDrive\Desktop\synctos\data\robust_static_landmarks"
-DATASET_DIR = r"C:\Users\anasa\OneDrive\Desktop\synctos\Datasets"
+LANDMARKS_OUT = os.path.join(ROOT, "data", "robust_static_landmarks")
+DATASET_DIR = os.path.join(ROOT, "Datasets")
 mp_hands = mp.solutions.hands
 
 def discover_items():

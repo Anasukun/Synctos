@@ -5,6 +5,7 @@ import numpy as np
 import random
 import uuid
 import matplotlib.pyplot as plt
+import argparse
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from bim_graph.graph_definition import INWARD_EDGES
@@ -13,7 +14,7 @@ TARGET_CLASSES = ['bawa', 'makan', 'kesakitan', 'bola']
 TARGET_SAMPLES_PER_CLASS = 50
 MAX_VARIANTS_PER_SAMPLE = 5
 
-SPLITS = ["train", "validation", "test"]
+DEFAULT_SPLITS = ["train"]
 DATA_DIR = "data/synthetic_landmarks"
 PREVIEW_DIR = "outputs/reports/previews"
 
@@ -25,7 +26,6 @@ def temporal_warp(skeleton, speed_factor):
     T, V, C = skeleton.shape
     new_T = int(T / speed_factor)
     if new_T < 2: return skeleton
-    old_indices = np.linspace(0, T - 1, T)
     new_indices = np.linspace(0, T - 1, new_T)
     new_skeleton = np.zeros((new_T, V, C))
     
@@ -125,11 +125,12 @@ def generate_previews(orig_skel, aug_skel, cls, split_name, scale, rot_y):
     plt.savefig(os.path.join(PREVIEW_DIR, f"{cls}_{split_name}_preview.png"), dpi=150)
     plt.close()
 
-def generate_synthetic_data():
+def generate_synthetic_data(include_stress_splits=False):
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(PREVIEW_DIR, exist_ok=True)
-    
-    for split_name in SPLITS:
+
+    splits = ["train", "validation", "test"] if include_stress_splits else DEFAULT_SPLITS
+    for split_name in splits:
         split_file = f"data/splits/{split_name}_split.json"
         if not os.path.exists(split_file): continue
             
@@ -188,6 +189,8 @@ def generate_synthetic_data():
                     "landmark_path": new_filepath.replace("\\", "/"),
                     "is_synthetic": True,
                     "source_filepath": src_item.get("filepath", ""),
+                    "source_recording_id": src_item.get("recording_id", ""),
+                    "source_split_group": src_item.get("split_group", ""),
                     "augmentation_config": {
                         "seed": seed,
                         "temporal_speed": round(speed, 2),
@@ -209,4 +212,11 @@ def generate_synthetic_data():
         print(f"Created {out_split_path} with {len(original_data + synthetic_additions)} total samples.")
 
 if __name__ == "__main__":
-    generate_synthetic_data()
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--include-stress-splits",
+        action="store_true",
+        help="Also create synthetic validation/test stress artifacts. Official evaluation stays on clean validation/test splits.",
+    )
+    args = parser.parse_args()
+    generate_synthetic_data(include_stress_splits=args.include_stress_splits)

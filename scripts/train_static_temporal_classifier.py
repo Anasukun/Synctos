@@ -6,10 +6,10 @@ import torch.optim as optim
 from torch.utils.data import TensorDataset, DataLoader
 from sklearn.metrics import f1_score, accuracy_score
 import json
-from static_preprocessing import preprocess_static_sample
 
-PROCESSED_DIR = r"C:\Users\anasa\OneDrive\Desktop\synctos\data\processed"
-OUTPUTS_DIR = r"C:\Users\anasa\OneDrive\Desktop\synctos\outputs"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PROCESSED_DIR = os.path.join(ROOT, "data", "processed")
+OUTPUTS_DIR = os.path.join(ROOT, "outputs")
 CKPT_DIR = os.path.join(OUTPUTS_DIR, "checkpoints")
 
 class StaticTemporalClassifier(nn.Module):
@@ -76,7 +76,6 @@ def train_temporal():
     train_loader = DataLoader(train_dataset, batch_size=64, shuffle=True)
     val_loader = DataLoader(val_dataset, batch_size=64, shuffle=False)
     
-    input_dim = int(np.prod(X_train.shape[2:]))
     try:
         model = StaticTemporalClassifier(input_dim=50*4, num_classes=num_classes).to(device)
     except Exception as e:
